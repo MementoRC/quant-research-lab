@@ -1,0 +1,15 @@
+[Unit]
+Description=Quant research lab: paper-track report refresh
+Wants=network-online.target
+After=network-online.target
+# Both units refresh the shared price cache; never run alongside the rebalance
+# (ordering only: this does not start the rebalance).
+After=qrl-rebalance.service
+
+[Service]
+Type=oneshot
+# Assumes the repo is checked out at ~/PycharmProjects/quant-research-lab.
+WorkingDirectory=%h/PycharmProjects/quant-research-lab
+# Default env (not broker); needs network for the price refresh. Writes the
+# private reports/paper_track.json.
+ExecStart=%h/.pixi/bin/pixi run paper-track

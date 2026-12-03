@@ -1,0 +1,12 @@
+[Unit]
+Description=Weekday 18:30 Chicago trigger for the paper-track report refresh
+
+[Timer]
+# 30 minutes after the 18:00 rebalance so the two do not overlap.
+OnCalendar=Mon..Fri 18:30 America/Chicago
+# Persistent=true, unlike the rebalance: replaying a missed report refresh is harmless.
+Persistent=true
+Unit=qrl-paper-track.service
+
+[Install]
+WantedBy=timers.target
