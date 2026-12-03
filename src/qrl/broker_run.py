@@ -24,7 +24,7 @@ import pandas as pd
 
 from qrl.broker import Broker, Holding, Order, Position, SubmittedOrder, to_positions
 from qrl.broker_config import BrokerConfig
-from qrl.broker_gate import account_refusal, connection_refusal, gate
+from qrl.broker_gate import account_refusal, connection_refusal, gate, refusal_holdings
 from qrl.broker_journal import (
     append_event,
     dated_path,
@@ -76,6 +76,13 @@ def _halt(
         ctx.root, {"recorded_at": utc_iso(stamp), "status": status, "detail": detail, **extra}
     )
     raise _HaltError(RunResult(status, exit_code, detail))
+
+
+def _halt_gate(ctx: RunContext, stamp: datetime, refusal: str, holdings: list[Holding]) -> NoReturn:
+    """A Gate refusal; a "not STK in USD" one also records the offending holdings."""
+    offending = refusal_holdings(refusal, holdings)
+    extra: dict[str, Any] = {"holdings": offending} if offending else {}
+    _halt(ctx, stamp, "refused", refusal, **extra)
 
 
 def _guarded(ctx: RunContext, body: Callable[[RunContext, datetime], RunResult]) -> RunResult:
@@ -325,7 +332,7 @@ def _journal(
 def _evening(ctx: RunContext, stamp: datetime) -> RunResult:
     refusal, holdings = gate(ctx.cfg, ctx.broker)
     if refusal is not None:
-        _halt(ctx, stamp, "refused", refusal)
+        _halt_gate(ctx, stamp, refusal, holdings)
     market = _healthy_market(ctx, stamp, ny_date(stamp))
     positions = to_positions(holdings)
     held = {p.symbol: p.shares for p in positions if p.shares != 0}
@@ -355,7 +362,7 @@ def _checked_holdings(ctx: RunContext, stamp: datetime) -> list[Holding]:
         holdings = ctx.broker.holdings()
         refusal = account_refusal(info, holdings)
     if refusal is not None:
-        _halt(ctx, stamp, "refused", refusal)
+        _halt_gate(ctx, stamp, refusal, holdings)
     return holdings
 
 
