@@ -267,8 +267,13 @@ exits non-zero and shows as a failed unit; the journal under
 A second pair, `qrl-paper-track.service` and `.timer`, runs `pixi run
 paper-track` (default env, refreshes prices, writes the private
 `reports/paper_track.json`) Monday to Friday at 18:30 America/Chicago, after the
-rebalance. It uses `Persistent=true`: a missed refresh is harmless to replay.
-Install it the same way:
+rebalance, and is ordered `After=qrl-rebalance.service` so the two never refresh
+the shared price cache at once. It uses `Persistent=true`: a missed refresh is
+harmless to replay. Two prerequisites: the ledger must already hold the
+`config/paper.yaml` pin (run `pixi run paper-track --pin` once, otherwise the
+unit fails and the report stays stale), and user timers only fire while the
+user manager runs, so run `loginctl enable-linger $USER` if the host is not
+always logged in. Install it the same way:
 
 ```
 cp deploy/systemd/qrl-paper-track.* ~/.config/systemd/user/

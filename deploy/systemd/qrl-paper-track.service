@@ -2,6 +2,9 @@
 Description=Quant research lab: paper-track report refresh
 Wants=network-online.target
 After=network-online.target
+# Both units refresh the shared price cache; never run alongside the rebalance
+# (ordering only: this does not start the rebalance).
+After=qrl-rebalance.service
 
 [Service]
 Type=oneshot
