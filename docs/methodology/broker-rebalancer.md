@@ -264,6 +264,20 @@ at `~/.pixi/bin/pixi`; edit the copies if either differs. A refusal or error
 exits non-zero and shows as a failed unit; the journal under
 `reports/broker/` has the detail.
 
+A second pair, `qrl-paper-track.service` and `.timer`, runs `pixi run
+paper-track` (default env, refreshes prices, writes the private
+`reports/paper_track.json`) Monday to Friday at 18:30 America/Chicago, after the
+rebalance. It uses `Persistent=true`: a missed refresh is harmless to replay.
+Install it the same way:
+
+```
+cp deploy/systemd/qrl-paper-track.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now qrl-paper-track.timer
+systemctl --user list-timers qrl-paper-track.timer
+systemctl --user disable --now qrl-paper-track.timer
+```
+
 ## Packaging
 
 A new pixi feature and environment `broker` with the pypi dependency
