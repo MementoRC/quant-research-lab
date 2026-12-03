@@ -81,7 +81,8 @@ def _halt(
 def _halt_gate(ctx: RunContext, stamp: datetime, refusal: str, holdings: list[Holding]) -> NoReturn:
     """A Gate refusal; a "not STK in USD" one also records the offending holdings."""
     offending = refusal_holdings(refusal, holdings)
-    _halt(ctx, stamp, "refused", refusal, **({"holdings": offending} if offending else {}))
+    extra: dict[str, Any] = {"holdings": offending} if offending else {}
+    _halt(ctx, stamp, "refused", refusal, **extra)
 
 
 def _guarded(ctx: RunContext, body: Callable[[RunContext, datetime], RunResult]) -> RunResult:
