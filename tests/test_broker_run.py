@@ -535,6 +535,24 @@ def test_flatten_still_runs_the_paper_and_usd_stk_checks(tmp_path):
     assert (live.cancel_all_calls, fut.cancel_all_calls, other.cancel_all_calls) == (0, 0, 0)
 
 
+def test_refused_event_for_foreign_positions_carries_the_offending_holdings(tmp_path):
+    eur = Holding("EUR", "CASH", "EUR", Decimal("12.5"))
+    result = evening_run(_ctx(tmp_path, FakeBroker(held=[*LONGS, eur]), _market()))
+    assert result.detail == "position(s) not STK in USD: EUR"
+    (event,) = _events(tmp_path)
+    assert event["detail"] == result.detail
+    assert event["holdings"] == [
+        {"symbol": "EUR", "sec_type": "CASH", "currency": "EUR", "quantity": 12.5}
+    ]
+
+
+def test_refused_event_not_about_holdings_has_no_holdings_key(tmp_path):
+    evening_run(_ctx(tmp_path, FakeBroker(cash_usd=1e5), _market(ok=False)))
+    (event,) = _events(tmp_path)
+    assert event["status"] == "refused"
+    assert "holdings" not in event
+
+
 def test_after_flatten_runs_refuse_until_filled_then_reconcile_to_zero(tmp_path):
     broker = FakeBroker(held=list(LONGS))
     flatten_run(_ctx(tmp_path, broker, _market()))

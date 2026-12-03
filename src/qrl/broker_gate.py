@@ -30,12 +30,40 @@ def connection_refusal(info: AccountInfo, cfg: BrokerConfig) -> str | None:
     return None
 
 
+def foreign_holdings(holdings: list[Holding]) -> list[Holding]:
+    """The holdings that are not STK in USD, sorted by symbol."""
+    return sorted(
+        (h for h in holdings if h.sec_type != "STK" or h.currency != "USD"),
+        key=lambda h: h.symbol,
+    )
+
+
+def refusal_holdings(refusal: str, holdings: list[Holding]) -> list[dict[str, object]]:
+    """Structured detail for the "not STK in USD" refusal; [] for any other refusal."""
+    foreign = foreign_holdings(holdings)
+    if not foreign or refusal != _foreign_message(foreign):
+        return []
+    return [
+        {
+            "symbol": h.symbol,
+            "sec_type": h.sec_type,
+            "currency": h.currency,
+            "quantity": float(h.quantity),
+        }
+        for h in foreign
+    ]
+
+
+def _foreign_message(foreign: list[Holding]) -> str:
+    return f"position(s) not STK in USD: {', '.join(h.symbol for h in foreign)}"
+
+
 def account_refusal(info: AccountInfo, holdings: list[Holding]) -> str | None:
     if info.base_currency != "USD":
         return f"account base currency is {info.base_currency}, not USD"
-    foreign = sorted(h.symbol for h in holdings if h.sec_type != "STK" or h.currency != "USD")
+    foreign = foreign_holdings(holdings)
     if foreign:
-        return f"position(s) not STK in USD: {', '.join(foreign)}"
+        return _foreign_message(foreign)
     fractional = sorted(
         h.symbol
         for h in holdings

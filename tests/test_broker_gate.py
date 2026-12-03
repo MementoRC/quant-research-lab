@@ -147,3 +147,17 @@ def test_gate_order_enabled_paper_account_open_orders():
 
 def test_clean_account_passes_and_returns_its_holdings():
     assert gate(CFG, FakeBroker(held=[QQQ])) == (None, [QQQ])
+
+
+def test_refusal_holdings_lists_only_the_offending_holdings():
+    from qrl.broker_gate import refusal_holdings
+
+    eur = Holding("EUR", "CASH", "EUR", Decimal("12.5"))
+    held = [QQQ, eur]
+    refusal, _ = gate(CFG, FakeBroker(held=held))
+    assert refusal == "position(s) not STK in USD: EUR"
+    assert refusal_holdings(refusal, held) == [
+        {"symbol": "EUR", "sec_type": "CASH", "currency": "EUR", "quantity": 12.5}
+    ]
+    assert refusal_holdings("open order(s)", held) == []
+    assert refusal_holdings("whatever", [QQQ]) == []
