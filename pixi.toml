@@ -95,6 +95,7 @@ ib_async = ">=2.1.0,<3.0.0"
 
 [feature.broker.tasks]
 rebalance = "python scripts/rebalance.py"
+fill-sync = "python scripts/rebalance.py --sync-fills"
 
 [environments]
 default = { solve-group = "default" }

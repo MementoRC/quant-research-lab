@@ -11,9 +11,11 @@ cannot carry. So the Protocol exposes `account()` and raw `holdings()`;
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Literal, Protocol
+from typing import Literal, Protocol, cast
 
 Side = Literal["BUY", "SELL"]
 DEAD_STATUSES = frozenset({"cancelled", "rejected"})
@@ -97,6 +99,29 @@ class Broker(Protocol):
     def flatten(self) -> list[SubmittedOrder]: ...
 
 
+@dataclass(frozen=True)
+class Fill:
+    """One IB execution. Deliberately has no account field: the journal never
+    carries an account id."""
+
+    exec_id: str
+    order_id: int
+    perm_id: int
+    symbol: str
+    side: Side
+    qty: Decimal
+    price: Decimal
+    filled_at: datetime
+    fee: Decimal | None = None
+    fee_currency: str | None = None
+
+
+class FillSource(Protocol):
+    """Read-only executions feed; separate from `Broker` so other fakes need not have it."""
+
+    def fills(self, since: datetime) -> list[Fill]: ...
+
+
 def to_positions(holdings: list[Holding]) -> list[Position]:
     """Whole-share positions. Raises ValueError on a fractional quantity (the
     Gate refuses those before this is called)."""
@@ -110,6 +135,10 @@ def to_positions(holdings: list[Holding]) -> list[Position]:
 
 def _paper_account() -> AccountInfo:
     return AccountInfo("DU123", "USD", True, 4002)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
 
 
 @dataclass
@@ -126,6 +155,9 @@ class FakeBroker:
     submitted: list[SubmittedOrder] = field(default_factory=list)
     cancel_all_calls: int = 0
     next_id: int = 1
+    record_fills: bool = False  # opt in: `fill_all` then records a `Fill` per order
+    executed: list[Fill] = field(default_factory=list)
+    clock: Callable[[], datetime] = _utc_now
 
     def account(self) -> AccountInfo:
         return self.info
@@ -158,6 +190,9 @@ class FakeBroker:
         longs = [Order(h.symbol, "SELL", int(h.quantity)) for h in self.held if h.quantity > 0]
         return self.submit(longs)
 
+    def fills(self, since: datetime) -> list[Fill]:
+        return [f for f in self.executed if f.filled_at >= since]
+
     def fill_all(self, prices: dict[str, float]) -> None:
         kinds = {h.symbol: (h.sec_type, h.currency) for h in self.held}
         shares = {h.symbol: h.quantity for h in self.held}
@@ -167,6 +202,19 @@ class FakeBroker:
             sign = 1 if o.side == "BUY" else -1
             shares[o.symbol] = shares.get(o.symbol, Decimal(0)) + sign * o.shares
             self.cash_usd -= sign * o.shares * prices[o.symbol]
+            if self.record_fills:
+                self.executed.append(
+                    Fill(
+                        exec_id=f"fake-{o.order_id}-{len(self.executed) + 1}",
+                        order_id=o.order_id,
+                        perm_id=o.order_id,
+                        symbol=o.symbol,
+                        side=cast("Side", o.side),
+                        qty=Decimal(o.shares),
+                        price=Decimal(str(prices[o.symbol])),
+                        filled_at=self.clock(),
+                    )
+                )
         self.pending.clear()
         self.held = [
             Holding(s, *kinds.get(s, ("STK", "USD")), q)

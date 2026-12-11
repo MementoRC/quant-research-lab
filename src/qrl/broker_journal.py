@@ -70,6 +70,22 @@ def append_event(root: Path, record: Mapping[str, Any]) -> None:
         fh.write(line + "\n")
 
 
+def recorded_exec_ids(root: Path) -> set[str]:
+    """Execution ids already journaled as "fill" events (missing file: none)."""
+    try:
+        text = (root / EVENTS).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    ids: set[str] = set()
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        event = json.loads(line)
+        if isinstance(event, dict) and event.get("status") == "fill" and "exec_id" in event:
+            ids.add(str(event["exec_id"]))
+    return ids
+
+
 def read_journal(path: Path) -> dict[str, Any]:
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))

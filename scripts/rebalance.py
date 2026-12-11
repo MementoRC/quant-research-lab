@@ -7,6 +7,7 @@ Usage (environment `broker`; cron example in the spec):
     pixi run -e broker rebalance                     # evening run, after the close
     pixi run -e broker rebalance --flatten           # kill switch
     pixi run -e broker rebalance --accept-positions  # accept IB's positions after a mismatch
+    pixi run -e broker fill-sync                     # journal IB executions (read-only)
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from qrl.broker_run import (  # noqa: E402
     RunContext,
     accept_positions_run,
     evening_run,
+    fill_sync_run,
     flatten_run,
 )
 from qrl.data import load_ohlcv  # noqa: E402
@@ -105,6 +107,9 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     mode.add_argument(
         "--accept-positions", action="store_true", help="accept IB's positions; trades nothing"
     )
+    mode.add_argument(
+        "--sync-fills", action="store_true", help="journal IB executions only; read-only"
+    )
     ap.add_argument("--journal-dir", default=str(ROOT / "reports" / "broker"))
     return ap
 
@@ -123,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
         run = flatten_run
     elif args.accept_positions:
         run = accept_positions_run
+    elif args.sync_fills:
+        run = fill_sync_run
     else:
         run = evening_run
         if not cfg.enabled:  # the Gate's own refusal, before any connection is opened
@@ -146,7 +153,10 @@ def main(argv: list[str] | None = None) -> int:
                 now=lambda: datetime.now(UTC),
             )
         )
-    print(f"{result.status}: {result.detail}")
+    if args.sync_fills and result.exit_code == 0:
+        print(result.detail)
+    else:
+        print(f"{result.status}: {result.detail}")
     if result.path is not None:
         print(f"Wrote {result.path}")
     return result.exit_code
