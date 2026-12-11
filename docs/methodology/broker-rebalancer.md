@@ -78,8 +78,11 @@ and no locked file is edited. It adds no trials to any search run.
   The adapter is a context manager holding one
   event loop and one connected gateway for the whole run; `__exit__` stops
   the gateway and closes the loop. It is importable only in the `broker` pixi environment (lazy import).
-- `scripts/rebalance.py` and a pixi task `rebalance` in environment `broker`.
-  IO only.
+  `fills(since)` (a separate `FillSource` protocol, not part of `Broker`) calls
+  only `gateway.get_fills(since)` (tz-aware `since`, naive raises ValueError)
+  and maps each event and its optional fee to a `Fill`, dropping the account.
+- `scripts/rebalance.py` and pixi tasks `rebalance` and `fill-sync` in
+  environment `broker`. IO only.
 - `config/broker.yaml` (new, not hash-locked, strictly validated, unknown keys
   rejected):
 
@@ -196,6 +199,21 @@ In order:
    leave a stray `.tmp` file but never a truncated journal. A journal that
    cannot be read (bad JSON, or a missing or naive `recorded_at`) halts the
    run with an error naming the file; it is never skipped.
+
+### Fill sync
+
+Right after the Gate passes, the evening run journals IB's executions
+(`IbBroker.fills(since)`, backed by the connector's `get_fills`): one
+`events.jsonl` line per new execution id, with `status` "fill", `exec_id`,
+`order_id`, `perm_id`, `symbol`, `side`, `qty`, `price`, `filled_at` (UTC ISO),
+`fee`, `fee_currency` (decimals as strings; fee may be null). No account id is
+ever written. Execution ids already in `events.jsonl` are skipped, so the sync
+is idempotent. It is read-only toward IB (no order is placed, modified or
+cancelled) and never fatal: if it raises, the run appends a "warning" line
+("fill sync failed: ...") and carries on. It looks back 7 days; IB keeps only
+about 7 days of executions (the current day only on some setups), so run it at
+least weekly. `pixi run -e broker fill-sync` (`rebalance --sync-fills`) runs
+only the sync, prints "fills: N new" and needs neither `enabled` nor the Gate.
 
 ## Refusals (no orders sent)
 
@@ -316,7 +334,12 @@ hb-event-bus, hb-rate-limit).
 - `FakeBroker` end-to-end evening run, including a reconcile mismatch and
   `--accept-positions`, a first run with no journal, "no new session", a
   rerun on the same date, open orders, and `--flatten`.
-- Adapter tests with a mocked gateway (`AsyncMock`).
+- Adapter tests with a mocked gateway (`AsyncMock`), including `fills()`
+  mapping (fee absent, naive `since` refused) and that no order is placed or
+  cancelled by it.
+- Fill sync: `FakeBroker` records fills; `sync_fills` is idempotent; events
+  carry no account key; the evening run records fills and continues with a
+  "warning" event when the sync raises; `--sync-fills` prints the count.
 - One live paper test, marked and skipped unless `IB_GATEWAY_HOST` is set.
 
 ## Known differences from the backtest
@@ -336,8 +359,8 @@ hb-event-bus, hb-rate-limit).
 - Sleeve candidates on IB.
 - Enabling the schedule. See "Scheduling"; it ships off.
 - hb-market-connector #182 (fractional shares). #180 and #181 landed (#184,
-  #185). Fill history (`get_fills(since)`, #185) is not used: reconcile stays
-  position-based.
+  #185). Fill history (`get_fills(since)`, #185) is journaled (see "Fill
+  sync") but not used for reconcile, which stays position-based.
 
 ## Implementation notes (2026-11-05)
 

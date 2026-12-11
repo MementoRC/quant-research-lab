@@ -18,15 +18,18 @@ the gateway on its own loop, every Broker call runs on that loop, and
   `net_liquidation`; otherwise "UNKNOWN", which the Gate refuses.
 - The evening run's orders are market-on-open (`TimeInForce.OPG`, #184);
   the kill switch sells with DAY market orders so it also works during the
-  session. `outside_rth` is always False. `get_fills` is not used."""
+  session. `outside_rth` is always False.
+- `fills(since)` is the one read-only executions feed: it calls only
+  `gateway.get_fills` (IB keeps about 7 days of executions)."""
 
 from __future__ import annotations
 
 import asyncio
 import sys
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from decimal import Decimal
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from market_connector.contracts.instrument import InstrumentRef, InstrumentType
 from market_connector.exchanges.interactive_brokers.exceptions import CancelAllError
@@ -34,11 +37,12 @@ from market_connector.exchanges.interactive_brokers.factory import build_ib_gate
 from market_connector.exchanges.interactive_brokers.specs import IbConnectionSpec
 from market_connector.orders import HBOrder, OrderType, TimeInForce, TradeType
 
-from qrl.broker import AccountInfo, Holding, OpenOrder, Order, SubmittedOrder
+from qrl.broker import AccountInfo, Fill, Holding, OpenOrder, Order, Side, SubmittedOrder
 from qrl.broker_config import LIVE_PORTS, BrokerConfig, is_paper_account_id
 
 T = TypeVar("T")
 _SYNC_TIMEOUT = 15.0  # seconds to wait for IB's all-open-orders answer
+_FILLS_TIMEOUT = 30.0  # seconds to wait for IB's executions answer
 
 
 def connection_spec(cfg: BrokerConfig) -> IbConnectionSpec:
@@ -122,6 +126,27 @@ def _sell_all(position: Any) -> Order:
     if position.quantity != position.quantity.to_integral_value():
         raise ValueError(f"{position.symbol}: fractional quantity {position.quantity}; not selling")
     return Order(position.symbol, "SELL", int(position.quantity))
+
+
+def _to_fill(event: Any, fee: Any) -> Fill:
+    """A connector FillEvent (and its optional FeeEvent) as a `Fill`; the event's
+    account is dropped on purpose."""
+    side = str(getattr(event.side, "name", event.side)).upper()
+    if side not in ("BUY", "SELL"):
+        raise ValueError(f"fill {event.exec_id}: unknown side {event.side!r}")
+    return Fill(
+        exec_id=str(event.exec_id),
+        order_id=int(event.order_id),
+        perm_id=int(event.perm_id),
+        symbol=str(event.symbol),
+        side=cast("Side", side),
+        qty=Decimal(event.size),
+        price=Decimal(event.price),
+        filled_at=event.time,
+        fee=None if fee is None else Decimal(fee.fee),
+        fee_currency=None if fee is None else str(fee.fee_currency),
+        is_correction=bool(getattr(event, "is_correction", False)),
+    )
 
 
 class IbBroker:
@@ -238,6 +263,25 @@ class IbBroker:
         async def op(gateway: Any) -> list[SubmittedOrder]:
             # Market-on-open: IB queues it for the next opening auction (#184).
             return await self._place_all(gateway, orders, TimeInForce.OPG)
+
+        return self._session(op)
+
+    def fills(self, since: datetime) -> list[Fill]:
+        """IB's recorded executions since `since` (tz-aware), read-only: only
+        `gateway.get_fills` is called. IB keeps about 7 days of executions."""
+        if since.utcoffset() is None:
+            raise ValueError("fills(since) needs a timezone-aware datetime")
+        account = self._spec.account_id
+
+        async def op(gateway: Any) -> list[Fill]:
+            pairs = await asyncio.wait_for(gateway.get_fills(since), timeout=_FILLS_TIMEOUT)
+            # A multi-account login may return other accounts' executions: keep only
+            # the configured account's (the account itself is never journaled).
+            return [
+                _to_fill(f, fee)
+                for f, fee in pairs
+                if not isinstance(getattr(f, "account", None), str) or f.account == account
+            ]
 
         return self._session(op)
 

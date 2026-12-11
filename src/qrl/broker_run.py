@@ -16,22 +16,32 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
 import pandas as pd
 
-from qrl.broker import Broker, Holding, Order, Position, SubmittedOrder, to_positions
+from qrl.broker import (
+    Broker,
+    FillSource,
+    Holding,
+    Order,
+    Position,
+    SubmittedOrder,
+    to_positions,
+)
 from qrl.broker_config import BrokerConfig
 from qrl.broker_gate import account_refusal, connection_refusal, gate, refusal_holdings
 from qrl.broker_journal import (
     append_event,
     dated_path,
     expected_positions,
+    fill_sync_lock,
     latest_baseline,
     order_records,
     reconcile,
+    recorded_exec_ids,
     stamped_path,
     utc_iso,
     write_journal,
@@ -329,10 +339,78 @@ def _journal(
     }
 
 
+def sync_fills(
+    broker: FillSource, root: Path, now: datetime, lookback: timedelta = timedelta(days=7)
+) -> int:
+    """Journal IB executions since `now - lookback` as one "fill" event each,
+    skipping exec ids already recorded. Read-only toward IB. Returns the number
+    appended. IB keeps only about 7 days, so run it at least weekly."""
+    fills = broker.fills(now - lookback)  # the slow IB call stays outside the lock
+    count = 0
+    with fill_sync_lock(root):
+        known = recorded_exec_ids(root)
+        for f in fills:
+            if f.exec_id in known:
+                continue
+            known.add(f.exec_id)
+            append_event(
+                root,
+                {
+                    "recorded_at": utc_iso(now),
+                    "status": "fill",
+                    "exec_id": f.exec_id,
+                    "order_id": f.order_id,
+                    "perm_id": f.perm_id,
+                    "symbol": f.symbol,
+                    "side": f.side,
+                    "qty": str(f.qty),
+                    "price": str(f.price),
+                    "filled_at": utc_iso(f.filled_at),
+                    "fee": None if f.fee is None else str(f.fee),
+                    "fee_currency": f.fee_currency,
+                    "is_correction": f.is_correction,
+                },
+            )
+            count += 1
+    return count
+
+
+def _try_sync_fills(ctx: RunContext, stamp: datetime) -> None:
+    """Fill sync inside the evening run: never fatal, a failure is one warning."""
+    if not hasattr(ctx.broker, "fills"):
+        return
+    try:
+        sync_fills(cast("FillSource", ctx.broker), ctx.root, stamp)
+    except Exception as exc:
+        append_event(
+            ctx.root,
+            {
+                "recorded_at": utc_iso(stamp),
+                "status": "warning",
+                "detail": f"fill sync failed: {exc!r}",
+            },
+        )
+
+
+def fill_sync_run(ctx: RunContext) -> RunResult:
+    """`--sync-fills`: journal executions only; errors become an "error" event."""
+
+    def body(c: RunContext, stamp: datetime) -> RunResult:
+        # Only the configured paper account's executions may enter this journal.
+        refusal = connection_refusal(c.broker.account(), c.cfg)
+        if refusal is not None:
+            _halt(c, stamp, "refused", refusal)
+        n = sync_fills(cast("FillSource", c.broker), c.root, stamp)
+        return RunResult("ok", 0, f"fills: {n} new")
+
+    return _guarded(ctx, body)
+
+
 def _evening(ctx: RunContext, stamp: datetime) -> RunResult:
     refusal, holdings = gate(ctx.cfg, ctx.broker)
     if refusal is not None:
         _halt_gate(ctx, stamp, refusal, holdings)
+    _try_sync_fills(ctx, stamp)
     market = _healthy_market(ctx, stamp, ny_date(stamp))
     positions = to_positions(holdings)
     held = {p.symbol: p.shares for p in positions if p.shares != 0}

@@ -11,9 +11,11 @@ rebalancer (spec "Evening run" steps 3 and 7). Everything lives under
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -68,6 +70,38 @@ def append_event(root: Path, record: Mapping[str, Any]) -> None:
     line = json.dumps(record, sort_keys=True, allow_nan=False, default=_json_default)
     with (root / EVENTS).open("a", encoding="utf-8") as fh:
         fh.write(line + "\n")
+
+
+@contextmanager
+def fill_sync_lock(root: Path) -> Iterator[None]:
+    """Exclusive advisory lock so two sync runs cannot journal the same execution
+    twice (read ids, then append, happen under it)."""
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / ".fill-sync.lock").open("a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def recorded_exec_ids(root: Path) -> set[str]:
+    """Execution ids already journaled as "fill" events (missing file: none)."""
+    try:
+        text = (root / EVENTS).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    ids: set[str] = set()
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:  # a torn or corrupt line must not block later syncs
+            continue
+        if isinstance(event, dict) and event.get("status") == "fill" and "exec_id" in event:
+            ids.add(str(event["exec_id"]))
+    return ids
 
 
 def read_journal(path: Path) -> dict[str, Any]:
