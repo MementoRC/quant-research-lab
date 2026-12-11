@@ -114,6 +114,7 @@ class Fill:
     filled_at: datetime
     fee: Decimal | None = None
     fee_currency: str | None = None
+    is_correction: bool = False  # IB reported this execution as a correction of an earlier one
 
 
 class FillSource(Protocol):

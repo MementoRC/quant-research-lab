@@ -37,6 +37,7 @@ from qrl.broker_journal import (
     append_event,
     dated_path,
     expected_positions,
+    fill_sync_lock,
     latest_baseline,
     order_records,
     reconcile,
@@ -344,30 +345,33 @@ def sync_fills(
     """Journal IB executions since `now - lookback` as one "fill" event each,
     skipping exec ids already recorded. Read-only toward IB. Returns the number
     appended. IB keeps only about 7 days, so run it at least weekly."""
-    known = recorded_exec_ids(root)
+    fills = broker.fills(now - lookback)  # the slow IB call stays outside the lock
     count = 0
-    for f in broker.fills(now - lookback):
-        if f.exec_id in known:
-            continue
-        known.add(f.exec_id)
-        append_event(
-            root,
-            {
-                "recorded_at": utc_iso(now),
-                "status": "fill",
-                "exec_id": f.exec_id,
-                "order_id": f.order_id,
-                "perm_id": f.perm_id,
-                "symbol": f.symbol,
-                "side": f.side,
-                "qty": str(f.qty),
-                "price": str(f.price),
-                "filled_at": utc_iso(f.filled_at),
-                "fee": None if f.fee is None else str(f.fee),
-                "fee_currency": f.fee_currency,
-            },
-        )
-        count += 1
+    with fill_sync_lock(root):
+        known = recorded_exec_ids(root)
+        for f in fills:
+            if f.exec_id in known:
+                continue
+            known.add(f.exec_id)
+            append_event(
+                root,
+                {
+                    "recorded_at": utc_iso(now),
+                    "status": "fill",
+                    "exec_id": f.exec_id,
+                    "order_id": f.order_id,
+                    "perm_id": f.perm_id,
+                    "symbol": f.symbol,
+                    "side": f.side,
+                    "qty": str(f.qty),
+                    "price": str(f.price),
+                    "filled_at": utc_iso(f.filled_at),
+                    "fee": None if f.fee is None else str(f.fee),
+                    "fee_currency": f.fee_currency,
+                    "is_correction": f.is_correction,
+                },
+            )
+            count += 1
     return count
 
 
@@ -392,6 +396,10 @@ def fill_sync_run(ctx: RunContext) -> RunResult:
     """`--sync-fills`: journal executions only; errors become an "error" event."""
 
     def body(c: RunContext, stamp: datetime) -> RunResult:
+        # Only the configured paper account's executions may enter this journal.
+        refusal = connection_refusal(c.broker.account(), c.cfg)
+        if refusal is not None:
+            _halt(c, stamp, "refused", refusal)
         n = sync_fills(cast("FillSource", c.broker), c.root, stamp)
         return RunResult("ok", 0, f"fills: {n} new")
 

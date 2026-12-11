@@ -162,6 +162,54 @@ def test_cli_sync_fills_failure_is_an_error_event(tmp_path, monkeypatch, capsys)
     assert _events(tmp_path)[-1]["status"] == "error"
 
 
+def test_recorded_exec_ids_skips_a_torn_line(tmp_path):
+    append_event(tmp_path, {"status": "fill", "exec_id": "a"})
+    with (tmp_path / "events.jsonl").open("a") as fh:
+        fh.write('{"status": "fill", "exec_i\n')
+    append_event(tmp_path, {"status": "fill", "exec_id": "b"})
+    assert recorded_exec_ids(tmp_path) == {"a", "b"}
+
+
+def test_correction_flag_is_journaled(tmp_path):
+    fill = Fill("e1.01", 1, 2, "QQQ", "BUY", Decimal(1), Decimal("5"), NOW, is_correction=True)
+
+    class Source:
+        def fills(self, since):
+            return [fill]
+
+    sync_fills(Source(), tmp_path, NOW)
+    (event,) = _events(tmp_path)
+    assert event["is_correction"] is True
+
+
+def test_fill_sync_run_refuses_a_foreign_account(tmp_path):
+    from qrl.broker_run import fill_sync_run
+
+    cfg = BrokerConfig(True, "127.0.0.1", 4002, 17, "DU999")
+    ctx = _ctx(tmp_path, _filled_broker(), _market())
+    result = fill_sync_run(type(ctx)(**{**ctx.__dict__, "cfg": cfg}))
+    assert (result.status, result.exit_code) == ("refused", 1)
+    assert [e["status"] for e in _events(tmp_path)] == ["refused"]
+
+
+def test_cli_sync_fills_needs_no_strategy_config(tmp_path, monkeypatch, capsys):
+    cli = _cli()
+    cfg = BrokerConfig(True, "127.0.0.1", 4002, 17, "DU123")
+
+    def boom(*args, **kwargs):
+        raise FileNotFoundError("profile missing")
+
+    monkeypatch.setattr(cli, "load_broker_config", lambda path: cfg)
+    monkeypatch.setattr(cli, "load_profile_with_hash", boom)
+    monkeypatch.setattr(cli, "load_portfolio_config", boom)
+    broker = FakeBroker(record_fills=True)  # real clock: the CLI syncs from the real now
+    broker.submit([Order("QQQ", "BUY", 3)])
+    broker.fill_all({"QQQ": 400.0})
+    monkeypatch.setattr(cli, "_open_broker", lambda c: nullcontext(broker))
+    assert cli.main(["--sync-fills", "--journal-dir", str(tmp_path)]) == 0
+    assert "fills: 1 new" in capsys.readouterr().out
+
+
 def test_sync_fills_is_mutually_exclusive_with_the_other_modes():
     with pytest.raises(SystemExit):
         _cli()._build_arg_parser().parse_args(["--sync-fills", "--flatten"])

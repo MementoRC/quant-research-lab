@@ -42,6 +42,7 @@ from qrl.broker_config import LIVE_PORTS, BrokerConfig, is_paper_account_id
 
 T = TypeVar("T")
 _SYNC_TIMEOUT = 15.0  # seconds to wait for IB's all-open-orders answer
+_FILLS_TIMEOUT = 30.0  # seconds to wait for IB's executions answer
 
 
 def connection_spec(cfg: BrokerConfig) -> IbConnectionSpec:
@@ -144,6 +145,7 @@ def _to_fill(event: Any, fee: Any) -> Fill:
         filled_at=event.time,
         fee=None if fee is None else Decimal(fee.fee),
         fee_currency=None if fee is None else str(fee.fee_currency),
+        is_correction=bool(getattr(event, "is_correction", False)),
     )
 
 
@@ -267,11 +269,19 @@ class IbBroker:
     def fills(self, since: datetime) -> list[Fill]:
         """IB's recorded executions since `since` (tz-aware), read-only: only
         `gateway.get_fills` is called. IB keeps about 7 days of executions."""
-        if since.tzinfo is None:
+        if since.utcoffset() is None:
             raise ValueError("fills(since) needs a timezone-aware datetime")
+        account = self._spec.account_id
 
         async def op(gateway: Any) -> list[Fill]:
-            return [_to_fill(f, fee) for f, fee in await gateway.get_fills(since)]
+            pairs = await asyncio.wait_for(gateway.get_fills(since), timeout=_FILLS_TIMEOUT)
+            # A multi-account login may return other accounts' executions: keep only
+            # the configured account's (the account itself is never journaled).
+            return [
+                _to_fill(f, fee)
+                for f, fee in pairs
+                if not isinstance(getattr(f, "account", None), str) or f.account == account
+            ]
 
         return self._session(op)
 

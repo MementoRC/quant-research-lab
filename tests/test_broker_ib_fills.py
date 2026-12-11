@@ -68,6 +68,46 @@ def test_fills_maps_events_and_never_trades():
     assert not any(c[0].startswith("cancel") for c in gw.method_calls)
 
 
+def test_fills_drops_other_accounts_and_flags_corrections():
+    gw = _gateway()
+    other = _event("x1", TradeType.BUY)
+    other.account = "DU000"
+    corrected = _event("e1.01", TradeType.BUY)
+    corrected.is_correction = True
+    gw.get_fills.return_value = [(other, None), (corrected, None)]
+    with _connected(gw) as broker:
+        got = broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+    assert [(f.exec_id, f.is_correction) for f in got] == [("e1.01", True)]
+
+
+def test_fills_times_out_instead_of_hanging(monkeypatch):
+    import asyncio
+
+    import qrl.broker_ib as ib
+
+    async def never(since):
+        await asyncio.sleep(60)
+
+    gw = _gateway()
+    gw.get_fills = never
+    monkeypatch.setattr(ib, "_FILLS_TIMEOUT", 0.05)
+    with _connected(gw) as broker, pytest.raises(asyncio.TimeoutError):
+        broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+
+
+def test_fills_rejects_a_tzinfo_without_an_offset():
+    from datetime import tzinfo
+
+    class NoOffset(tzinfo):
+        def utcoffset(self, dt):
+            return None
+
+    gw = _gateway()
+    with _connected(gw) as broker, pytest.raises(ValueError, match="timezone"):
+        broker.fills(datetime(2026, 10, 30, tzinfo=NoOffset()))
+    gw.get_fills.assert_not_called()
+
+
 def test_fills_rejects_a_naive_since():
     gw = _gateway()
     with _connected(gw) as broker, pytest.raises(ValueError, match="timezone"):
