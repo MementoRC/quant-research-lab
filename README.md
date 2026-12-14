@@ -148,5 +148,5 @@ Status as of 2026-12-14. `PLAN.md` has the full record.
   scheduled run was verified 2026-12-04); a weekday paper-track report refresh
   (#112); IB fills recorded in the broker journal (#114).
 - **Open:** reconciling positions from fills is not started; fractional shares wait on
-  hb-market-connector #182; live trading needs a PLAN amendment; the RSP sleeve's
-  written-spec review is outstanding (`docs/methodology/audit-remaining.md`).
+  hb-market-connector #182; live trading needs a PLAN amendment. The RSP sleeve's
+  written-spec review was completed 2026-10-15 (`docs/methodology/rsp-sleeve.md`).
