@@ -127,7 +127,7 @@ replaces the future with a crash and a boom and checks that past weights stay id
 
 ## Roadmap
 
-Status as of October 2026. `PLAN.md` has the full record.
+Status as of 2026-12-14. `PLAN.md` has the full record.
 
 - **Done:** Phase 1 (data, engine, criteria, sealing, core trend baseline, dashboard);
   Phase 2 milestones 2.0-2.5 (strategy templates, ledger of every test, search loop on
@@ -141,4 +141,12 @@ Status as of October 2026. `PLAN.md` has the full record.
   (execution) wait until a sleeve passes validation.
 - **Skipped:** 3.3 (news layer), by the owner.
 - **Paper track:** started 2026-10-02. Reviews at 3, 6 and 12 months
-  (`config/paper.yaml`).
+  (`config/paper.yaml`); the 3-month review is due about 2027-01-02.
+- **Since October:** withdrawal rules, staged entry and the dashboard (#79-#81); the
+  income explorer (#83, #84) and history scenarios (#87-#90); the IB paper
+  rebalancer (paper only) with its weekday evening schedule (#102, #107, #108; a
+  scheduled run was verified 2026-12-04); a weekday paper-track report refresh
+  (#112); IB fills recorded in the broker journal (#114).
+- **Open:** reconciling positions from fills is not started; fractional shares wait on
+  hb-market-connector #182; live trading needs a PLAN amendment; the RSP sleeve's
+  written-spec review is outstanding (`docs/methodology/audit-remaining.md`).
