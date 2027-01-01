@@ -345,12 +345,20 @@ def sync_fills(
     """Journal IB executions since `now - lookback` as one "fill" event each,
     skipping exec ids already recorded. Read-only toward IB. Returns the number
     appended. IB keeps only about 7 days, so run it at least weekly."""
+    return _sync_fills(broker, root, now, lookback)[0]
+
+
+def _sync_fills(
+    broker: FillSource, root: Path, now: datetime, lookback: timedelta = timedelta(days=7)
+) -> tuple[int, int]:
+    """`sync_fills` returning (appended, already recorded)."""
     fills = broker.fills(now - lookback)  # the slow IB call stays outside the lock
-    count = 0
+    count = skipped = 0
     with fill_sync_lock(root):
         known = recorded_exec_ids(root)
         for f in fills:
             if f.exec_id in known:
+                skipped += 1
                 continue
             known.add(f.exec_id)
             append_event(
@@ -372,15 +380,32 @@ def sync_fills(
                 },
             )
             count += 1
-    return count
+    return count, skipped
+
+
+def _fills_line(broker: object, new: int, already: int) -> str:
+    """`fills: N new (...)` with what IB returned, when the broker reports it. Counts
+    and masked account formats only, never an account id."""
+    stats = getattr(broker, "last_fill_stats", None)
+    if stats is None:
+        return f"fills: {new} new"
+    line = (
+        f"fills: {new} new (IB returned {stats.raw}, "
+        f"{stats.dropped_account} dropped by account filter, {already} already recorded)"
+    )
+    if stats.dropped_account and stats.dropped_formats:
+        line += f"; dropped account formats: {', '.join(stats.dropped_formats)}"
+    return line
 
 
 def _try_sync_fills(ctx: RunContext, stamp: datetime) -> None:
-    """Fill sync inside the evening run: never fatal, a failure is one warning."""
+    """Fill sync inside the evening run: never fatal, a failure is one warning.
+    Always prints one line of counts to stderr, also when nothing is new."""
     if not hasattr(ctx.broker, "fills"):
         return
     try:
-        sync_fills(cast("FillSource", ctx.broker), ctx.root, stamp)
+        new, already = _sync_fills(cast("FillSource", ctx.broker), ctx.root, stamp)
+        print(_fills_line(ctx.broker, new, already), file=sys.stderr)
     except Exception as exc:
         append_event(
             ctx.root,
@@ -400,8 +425,8 @@ def fill_sync_run(ctx: RunContext) -> RunResult:
         refusal = connection_refusal(c.broker.account(), c.cfg)
         if refusal is not None:
             _halt(c, stamp, "refused", refusal)
-        n = sync_fills(cast("FillSource", c.broker), c.root, stamp)
-        return RunResult("ok", 0, f"fills: {n} new")
+        new, already = _sync_fills(cast("FillSource", c.broker), c.root, stamp)
+        return RunResult("ok", 0, _fills_line(c.broker, new, already))
 
     return _guarded(ctx, body)
 

@@ -117,6 +117,17 @@ class Fill:
     is_correction: bool = False  # IB reported this execution as a correction of an earlier one
 
 
+@dataclass(frozen=True)
+class FillStats:
+    """What the last `fills` call got from IB: `raw` events returned, `dropped_account`
+    of them dropped by the account filter, and the masked formats of the dropped
+    account values (letters + digit count, never the id itself)."""
+
+    raw: int
+    dropped_account: int
+    dropped_formats: tuple[str, ...] = ()
+
+
 class FillSource(Protocol):
     """Read-only executions feed; separate from `Broker` so other fakes need not have it."""
 

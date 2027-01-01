@@ -25,6 +25,7 @@ the gateway on its own loop, every Broker call runs on that loop, and
 from __future__ import annotations
 
 import asyncio
+import string
 import sys
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -37,7 +38,7 @@ from market_connector.exchanges.interactive_brokers.factory import build_ib_gate
 from market_connector.exchanges.interactive_brokers.specs import IbConnectionSpec
 from market_connector.orders import HBOrder, OrderType, TimeInForce, TradeType
 
-from qrl.broker import AccountInfo, Fill, Holding, OpenOrder, Order, Side, SubmittedOrder
+from qrl.broker import AccountInfo, Fill, FillStats, Holding, OpenOrder, Order, Side, SubmittedOrder
 from qrl.broker_config import LIVE_PORTS, BrokerConfig, is_paper_account_id
 
 T = TypeVar("T")
@@ -128,6 +129,12 @@ def _sell_all(position: Any) -> Order:
     return Order(position.symbol, "SELL", int(position.quantity))
 
 
+def _mask_account(value: str) -> str:
+    """An account value's format only: leading letters plus digit count, e.g. "DU+7 digits"."""
+    letters = len(value) - len(value.lstrip(string.ascii_letters))
+    return f"{value[:letters].upper()}+{sum(c.isdigit() for c in value)} digits"
+
+
 def _to_fill(event: Any, fee: Any) -> Fill:
     """A connector FillEvent (and its optional FeeEvent) as a `Fill`; the event's
     account is dropped on purpose."""
@@ -172,6 +179,7 @@ class IbBroker:
         self._placed: dict[int, Order] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._gateway: Any = None
+        self.last_fill_stats: FillStats | None = None  # set by each `fills` call
 
     def __enter__(self) -> IbBroker:
         loop = asyncio.new_event_loop()
@@ -277,11 +285,18 @@ class IbBroker:
             pairs = await asyncio.wait_for(gateway.get_fills(since), timeout=_FILLS_TIMEOUT)
             # A multi-account login may return other accounts' executions: keep only
             # the configured account's (the account itself is never journaled).
-            return [
-                _to_fill(f, fee)
-                for f, fee in pairs
-                if not isinstance(getattr(f, "account", None), str) or f.account == account
-            ]
+            kept = []
+            formats: set[str] = set()
+            for f, fee in pairs:
+                other = getattr(f, "account", None)
+                if isinstance(other, str) and other != account:
+                    formats.add(_mask_account(other))
+                    continue
+                kept.append(_to_fill(f, fee))
+            self.last_fill_stats = FillStats(
+                len(pairs), len(pairs) - len(kept), tuple(sorted(formats))
+            )
+            return kept
 
         return self._session(op)
 

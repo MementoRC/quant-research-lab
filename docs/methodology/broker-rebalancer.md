@@ -210,10 +210,19 @@ Right after the Gate passes, the evening run journals IB's executions
 ever written. Execution ids already in `events.jsonl` are skipped, so the sync
 is idempotent. It is read-only toward IB (no order is placed, modified or
 cancelled) and never fatal: if it raises, the run appends a "warning" line
-("fill sync failed: ...") and carries on. It looks back 7 days; IB keeps only
-about 7 days of executions (the current day only on some setups), so run it at
-least weekly. `pixi run -e broker fill-sync` (`rebalance --sync-fills`) runs
-only the sync, prints "fills: N new" and needs neither `enabled` nor the Gate.
+("fill sync failed: ...") and carries on. `pixi run -e broker fill-sync`
+(`rebalance --sync-fills`) runs only the sync, prints "fills: N new" and needs
+neither `enabled` nor the Gate.
+
+#### Morning fill sync
+
+IB's API (`reqExecutions`, under any filter) returns only the current day's
+executions, never earlier days. The evening run places market-on-open orders
+that fill at about 08:30 Chicago the next morning, so the evening run's sync
+cannot see them. The evening sync is kept but normally finds nothing. The
+`qrl-fill-sync` timer runs `fill-sync` Monday to Friday at 09:00 America/Chicago,
+after the open, and journals that day's open fills. A manual weekly sync is not
+enough: a fill missed on its own day is not recoverable through the API.
 
 ## Refusals (no orders sent)
 
@@ -262,8 +271,8 @@ only the sync, prints "fills: N new" and needs neither `enabled` nor the Gate.
 
 Systemd user units in `deploy/systemd/` run `pixi run -e broker rebalance`
 Monday to Friday at 18:00 America/Chicago (US close is 15:00 there). They are
-shipped but **off**: nothing is installed or enabled until the owner does it
-after the first watched run. `Persistent=false`, so a run missed while the
+installed and enabled on the owner's machine; `qrl-fill-sync` must be installed
+and enabled the same way (below). `Persistent=false`, so a run missed while the
 machine was off is not replayed later (a late replay could submit stale
 orders). The kill switch `--flatten` is a manual command and is unaffected.
 
@@ -299,6 +308,19 @@ systemctl --user daemon-reload
 systemctl --user enable --now qrl-paper-track.timer
 systemctl --user list-timers qrl-paper-track.timer
 systemctl --user disable --now qrl-paper-track.timer
+```
+
+A third pair, `qrl-fill-sync.service` and `.timer`, runs the `fill-sync` task
+in the `broker` env Monday to Friday at 09:00 America/Chicago (see Morning fill
+sync). It uses `Persistent=true`: the sync is read-only and idempotent. Install it the
+same way:
+
+```
+cp deploy/systemd/qrl-fill-sync.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now qrl-fill-sync.timer
+systemctl --user list-timers qrl-fill-sync.timer
+systemctl --user disable --now qrl-fill-sync.timer
 ```
 
 ## Packaging

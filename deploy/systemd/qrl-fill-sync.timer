@@ -1,0 +1,13 @@
+[Unit]
+Description=Weekday 09:00 Chicago trigger for the IB paper morning fill sync
+
+[Timer]
+# The market-on-open orders fill at about 08:30 America/Chicago; IB's API only
+# returns the current day's executions, so sync after the open on the same day.
+OnCalendar=Mon..Fri *-*-* 09:00:00 America/Chicago
+# Persistent=true: the sync is read-only and idempotent, so a replay is harmless.
+Persistent=true
+Unit=qrl-fill-sync.service
+
+[Install]
+WantedBy=timers.target
