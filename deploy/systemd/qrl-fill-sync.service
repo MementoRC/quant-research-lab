@@ -3,6 +3,8 @@ Description=Quant research lab: IB paper morning fill sync
 
 [Service]
 Type=oneshot
+# Caps the whole run (flock wait included); a hung sync is killed, releasing the lock.
+TimeoutStartSec=10min
 # Assumes the repo is checked out at ~/PycharmProjects/quant-research-lab.
 WorkingDirectory=%h/PycharmProjects/quant-research-lab
 # Read-only toward IB: journals the open fill of the previous evening's MOO

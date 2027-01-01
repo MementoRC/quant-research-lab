@@ -25,7 +25,7 @@ the gateway on its own loop, every Broker call runs on that loop, and
 from __future__ import annotations
 
 import asyncio
-import string
+import re
 import sys
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -130,14 +130,15 @@ def _sell_all(position: Any) -> Order:
 
 
 def _mask_account(value: str) -> str:
-    """An account value's format only, never its content: at most 3 leading letters
-    (and only when digits follow) plus the digit count, e.g. "DUR+7 digits"; a value
-    with no digits is just "<letters:N>"."""
-    letters = len(value) - len(value.lstrip(string.ascii_letters))
-    digits = sum(c.isdigit() for c in value)
-    if digits == 0:
-        return f"<letters:{letters}>" if letters == len(value) else f"<chars:{len(value)}>"
-    return f"{value[: min(letters, 3)].upper()}+{digits} digits"
+    """An account value's format only, never its content: the whole value must be 1-3
+    ASCII letters then ASCII digits to show the prefix and digit count, e.g.
+    "DUR+7 digits"; all-letters is "<letters:N>"; anything else is "<chars:N>"."""
+    match = re.fullmatch(r"([A-Z]{1,3})([0-9]+)", value, re.ASCII | re.IGNORECASE)
+    if match:
+        return f"{match.group(1).upper()}+{len(match.group(2))} digits"
+    if value.isascii() and value.isalpha():
+        return f"<letters:{len(value)}>"
+    return f"<chars:{len(value)}>"
 
 
 def _to_fill(event: Any, fee: Any) -> Fill:

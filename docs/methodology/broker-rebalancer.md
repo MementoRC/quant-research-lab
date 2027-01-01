@@ -222,7 +222,9 @@ that fill at about 08:30 Chicago the next morning, so the evening run's sync
 cannot see them. The evening sync is kept but normally finds nothing. The
 `qrl-fill-sync` timer runs `fill-sync` Monday to Friday at 09:00 America/Chicago,
 after the open, and journals that day's open fills. A manual weekly sync is not
-enough: a fill missed on its own day is not recoverable through the API.
+enough: on this gateway setup a missed fill was not returned the next day, so
+recovery through the API cannot be relied on (retention depends on the
+gateway/TWS settings).
 Both `qrl-fill-sync.service` and `qrl-rebalance.service` run under
 `flock -w 600 %t/qrl-ib.lock` so they never share the IB client id at once; re-copy
 the installed `qrl-rebalance.service` if it changed.

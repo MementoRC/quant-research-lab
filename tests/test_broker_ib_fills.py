@@ -98,9 +98,14 @@ def test_mask_account_never_reveals_more_than_a_short_prefix():
     from qrl.broker_ib import _mask_account
 
     assert _mask_account("ABCDEFGH") == "<letters:8>"
-    assert _mask_account("ABCDEFGH1234") == "ABC+4 digits"
-    assert _mask_account("1234") == "+4 digits"
+    assert _mask_account("ABCDEFGH1234") == "<chars:12>"
+    assert _mask_account("DUR1234567") == "DUR+7 digits"
+    assert _mask_account("1234") == "<chars:4>"
     assert "DEF" not in _mask_account("abcdef12")
+    assert _mask_account("AB-CD+12") == "<chars:8>"
+    assert _mask_account("ABC.1234") == "<chars:8>"
+    assert _mask_account("ABC\u00b2") == "<chars:4>"  # superscript two
+    assert _mask_account("AB12\u00b2") == "<chars:5>"
 
 
 def test_fills_drops_an_all_letter_account_without_echoing_it():

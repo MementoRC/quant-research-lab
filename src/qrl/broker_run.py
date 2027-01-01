@@ -418,7 +418,7 @@ def _try_sync_fills(ctx: RunContext, stamp: datetime) -> None:
         )
         return
     # best effort: a broken stderr is not a sync failure and must not stop the run
-    with contextlib.suppress(OSError):
+    with contextlib.suppress(OSError, ValueError):
         print(_fills_line(ctx.broker, new, already), file=sys.stderr)
 
 
