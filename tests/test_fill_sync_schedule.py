@@ -28,7 +28,7 @@ def test_timer_fires_weekday_mornings_at_9_chicago_and_persists():
 def test_service_runs_the_broker_fill_sync_once():
     service = _read("qrl-fill-sync.service")["Service"]
     assert service["Type"] == "oneshot"
-    assert service["TimeoutStartSec"] == "10min"
+    assert service["TimeoutStartSec"] == "20min"
     assert service["ExecStart"].endswith("pixi run -e broker fill-sync")
     assert "rebalance" not in service["ExecStart"]
 
