@@ -221,6 +221,24 @@ def test_evening_run_prints_fill_counts_to_stderr_even_when_zero(tmp_path, capsy
     assert "fills: 0 new (IB returned 0, 0 dropped by account filter, 0 already recorded)" in err
 
 
+def test_evening_run_survives_a_broken_stderr_without_a_warning(tmp_path, monkeypatch):
+    import sys
+
+    class BrokenStderr:
+        def write(self, text):
+            raise BrokenPipeError
+
+        def flush(self):
+            raise BrokenPipeError
+
+    broker = FakeBroker(cash_usd=100_000.0)
+    broker.last_fill_stats = FillStats(0, 0)
+    monkeypatch.setattr(sys, "stderr", BrokenStderr())
+    result = evening_run(_ctx(tmp_path, broker, _market()))
+    assert (result.status, result.exit_code) == ("submitted", 0)
+    assert not any("fill sync failed" in str(e.get("detail")) for e in _events(tmp_path))
+
+
 def test_cli_sync_fills_needs_no_strategy_config(tmp_path, monkeypatch, capsys):
     cli = _cli()
     cfg = BrokerConfig(True, "127.0.0.1", 4002, 17, "DU123")

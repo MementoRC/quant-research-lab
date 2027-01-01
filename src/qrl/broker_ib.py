@@ -130,9 +130,14 @@ def _sell_all(position: Any) -> Order:
 
 
 def _mask_account(value: str) -> str:
-    """An account value's format only: leading letters plus digit count, e.g. "DU+7 digits"."""
+    """An account value's format only, never its content: at most 3 leading letters
+    (and only when digits follow) plus the digit count, e.g. "DUR+7 digits"; a value
+    with no digits is just "<letters:N>"."""
     letters = len(value) - len(value.lstrip(string.ascii_letters))
-    return f"{value[:letters].upper()}+{sum(c.isdigit() for c in value)} digits"
+    digits = sum(c.isdigit() for c in value)
+    if digits == 0:
+        return f"<letters:{letters}>" if letters == len(value) else f"<chars:{len(value)}>"
+    return f"{value[: min(letters, 3)].upper()}+{digits} digits"
 
 
 def _to_fill(event: Any, fee: Any) -> Fill:
@@ -276,7 +281,9 @@ class IbBroker:
 
     def fills(self, since: datetime) -> list[Fill]:
         """IB's recorded executions since `since` (tz-aware), read-only: only
-        `gateway.get_fills` is called. IB keeps about 7 days of executions."""
+        `gateway.get_fills` is called. `since` is an upper bound on the lookback: IB's
+        actual retention depends on gateway/TWS settings and may be the current day only."""
+        self.last_fill_stats = None  # a failed call must not report the previous counts
         if since.utcoffset() is None:
             raise ValueError("fills(since) needs a timezone-aware datetime")
         account = self._spec.account_id

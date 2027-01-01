@@ -7,4 +7,5 @@ Type=oneshot
 WorkingDirectory=%h/PycharmProjects/quant-research-lab
 # A non-zero exit (refusal or error) marks the unit failed; see
 # docs/methodology/broker-rebalancer.md for the exit codes.
-ExecStart=%h/.pixi/bin/pixi run -e broker rebalance
+# The flock serializes this with qrl-fill-sync.service: both use one IB client id.
+ExecStart=/usr/bin/flock -w 600 %t/qrl-ib.lock %h/.pixi/bin/pixi run -e broker rebalance

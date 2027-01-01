@@ -13,6 +13,7 @@ never writes a dated journal."""
 
 from __future__ import annotations
 
+import contextlib
 import sys
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
@@ -344,7 +345,8 @@ def sync_fills(
 ) -> int:
     """Journal IB executions since `now - lookback` as one "fill" event each,
     skipping exec ids already recorded. Read-only toward IB. Returns the number
-    appended. IB keeps only about 7 days, so run it at least weekly."""
+    appended. `lookback` is an upper bound: IB's actual retention depends on
+    gateway/TWS settings and may be the current day only, so sync every trading day."""
     return _sync_fills(broker, root, now, lookback)[0]
 
 
@@ -405,7 +407,6 @@ def _try_sync_fills(ctx: RunContext, stamp: datetime) -> None:
         return
     try:
         new, already = _sync_fills(cast("FillSource", ctx.broker), ctx.root, stamp)
-        print(_fills_line(ctx.broker, new, already), file=sys.stderr)
     except Exception as exc:
         append_event(
             ctx.root,
@@ -415,6 +416,10 @@ def _try_sync_fills(ctx: RunContext, stamp: datetime) -> None:
                 "detail": f"fill sync failed: {exc!r}",
             },
         )
+        return
+    # best effort: a broken stderr is not a sync failure and must not stop the run
+    with contextlib.suppress(OSError):
+        print(_fills_line(ctx.broker, new, already), file=sys.stderr)
 
 
 def fill_sync_run(ctx: RunContext) -> RunResult:

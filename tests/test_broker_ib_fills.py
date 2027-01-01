@@ -94,6 +94,38 @@ def test_fills_records_raw_and_dropped_account_counts():
     assert stats.dropped_formats == ("DUR+7 digits",)
 
 
+def test_mask_account_never_reveals_more_than_a_short_prefix():
+    from qrl.broker_ib import _mask_account
+
+    assert _mask_account("ABCDEFGH") == "<letters:8>"
+    assert _mask_account("ABCDEFGH1234") == "ABC+4 digits"
+    assert _mask_account("1234") == "+4 digits"
+    assert "DEF" not in _mask_account("abcdef12")
+
+
+def test_fills_drops_an_all_letter_account_without_echoing_it():
+    gw = _gateway()
+    other = _event("x1", TradeType.BUY)
+    other.account = "ZZZZZZZZ"
+    gw.get_fills.return_value = [(other, None)]
+    with _connected(gw) as broker:
+        broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+        stats = broker.last_fill_stats
+    assert stats.dropped_formats == ("<letters:8>",)
+
+
+def test_failed_fills_call_clears_stale_stats():
+    gw = _gateway()
+    gw.get_fills.return_value = []
+    with _connected(gw) as broker:
+        broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+        assert broker.last_fill_stats is not None
+        gw.get_fills.side_effect = RuntimeError("boom")
+        with pytest.raises(RuntimeError):
+            broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+        assert broker.last_fill_stats is None
+
+
 def test_fills_records_zero_counts_for_no_events():
     gw = _gateway()
     gw.get_fills.return_value = []

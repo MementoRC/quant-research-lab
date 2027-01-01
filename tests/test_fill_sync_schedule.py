@@ -30,3 +30,10 @@ def test_service_runs_the_broker_fill_sync_once():
     assert service["Type"] == "oneshot"
     assert service["ExecStart"].endswith("pixi run -e broker fill-sync")
     assert "rebalance" not in service["ExecStart"]
+
+
+def test_fill_sync_and_rebalance_share_the_ib_lock():
+    for name in ("qrl-fill-sync.service", "qrl-rebalance.service"):
+        exec_start = _read(name)["Service"]["ExecStart"]
+        assert exec_start.startswith("/usr/bin/flock -w 600 %t/qrl-ib.lock ")
+        assert "pixi run -e broker" in exec_start

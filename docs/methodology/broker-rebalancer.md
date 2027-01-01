@@ -216,13 +216,16 @@ neither `enabled` nor the Gate.
 
 #### Morning fill sync
 
-IB's API (`reqExecutions`, under any filter) returns only the current day's
-executions, never earlier days. The evening run places market-on-open orders
+On this IB Gateway setup, a probe on 2026-12-31 returned no executions from
+earlier days; IB's retention depends on gateway/TWS settings. The evening run places market-on-open orders
 that fill at about 08:30 Chicago the next morning, so the evening run's sync
 cannot see them. The evening sync is kept but normally finds nothing. The
 `qrl-fill-sync` timer runs `fill-sync` Monday to Friday at 09:00 America/Chicago,
 after the open, and journals that day's open fills. A manual weekly sync is not
 enough: a fill missed on its own day is not recoverable through the API.
+Both `qrl-fill-sync.service` and `qrl-rebalance.service` run under
+`flock -w 600 %t/qrl-ib.lock` so they never share the IB client id at once; re-copy
+the installed `qrl-rebalance.service` if it changed.
 
 ## Refusals (no orders sent)
 
