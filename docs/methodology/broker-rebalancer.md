@@ -224,10 +224,15 @@ cannot see them. The evening sync is kept but normally finds nothing. The
 after the open, and journals that day's open fills. A manual weekly sync is not
 enough: on this gateway setup a missed fill was not returned the next day, so
 recovery through the API cannot be relied on (retention depends on the
-gateway/TWS settings).
+gateway/TWS settings). The timer has no automatic retry: if the 09:00 sync
+fails (the unit shows failed), run `pixi run -e broker fill-sync` by hand the
+same day, while IB still returns that day's executions.
+
 Both `qrl-fill-sync.service` and `qrl-rebalance.service` run under
-`flock -w 600 %t/qrl-ib.lock` so they never share the IB client id at once; re-copy
-the installed `qrl-rebalance.service` if it changed.
+`flock -w 600 %t/qrl-ib.lock` so they never share the IB client id at once.
+Both set `TimeoutStartSec` (fill sync 20 min, rebalance 2 h), so a hung run is
+killed and releases the lock well before the next 09:00 sync. Re-copy the
+installed `qrl-rebalance.service` if it changed.
 
 ## Refusals (no orders sent)
 
