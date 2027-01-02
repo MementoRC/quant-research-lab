@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_broker_run import EVENING, _ctx, _events, _market
 
-from qrl.broker import FakeBroker, Fill, Holding, Order
+from qrl.broker import FakeBroker, Fill, FillStats, Holding, Order
 from qrl.broker_config import BrokerConfig
 from qrl.broker_journal import append_event, recorded_exec_ids
 from qrl.broker_run import evening_run, sync_fills
@@ -190,6 +190,67 @@ def test_fill_sync_run_refuses_a_foreign_account(tmp_path):
     result = fill_sync_run(type(ctx)(**{**ctx.__dict__, "cfg": cfg}))
     assert (result.status, result.exit_code) == ("refused", 1)
     assert [e["status"] for e in _events(tmp_path)] == ["refused"]
+
+
+class _StatsSource(FakeBroker):
+    def __init__(self) -> None:
+        super().__init__()
+        self.last_fill_stats = FillStats(3, 2, ("DUR+7 digits",))
+
+    def fills(self, since):
+        return [Fill("e1", 1, 2, "QQQ", "BUY", Decimal(1), Decimal("5"), NOW)]
+
+
+def test_sync_fills_line_has_counts_and_no_account_id(tmp_path, monkeypatch, capsys):
+    cli = _cli()
+    cfg = BrokerConfig(True, "127.0.0.1", 4002, 17, "DU123")
+    monkeypatch.setattr(cli, "load_broker_config", lambda path: cfg)
+    monkeypatch.setattr(cli, "_open_broker", lambda c: nullcontext(_StatsSource()))
+    assert cli.main(["--sync-fills", "--journal-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "fills: 1 new (IB returned 3, 2 dropped by account filter, 0 already recorded)" in out
+    assert "DUR+7 digits" in out
+    assert "DU123" not in out
+
+
+def test_evening_run_prints_fill_counts_to_stderr_even_when_zero(tmp_path, capsys):
+    broker = FakeBroker(cash_usd=100_000.0)
+    broker.last_fill_stats = FillStats(0, 0)
+    evening_run(_ctx(tmp_path, broker, _market()))
+    err = capsys.readouterr().err
+    assert "fills: 0 new (IB returned 0, 0 dropped by account filter, 0 already recorded)" in err
+
+
+def test_evening_run_survives_a_broken_stderr_without_a_warning(tmp_path, monkeypatch):
+    import sys
+
+    class BrokenStderr:
+        def write(self, text):
+            raise BrokenPipeError
+
+        def flush(self):
+            raise BrokenPipeError
+
+    broker = FakeBroker(cash_usd=100_000.0)
+    broker.last_fill_stats = FillStats(0, 0)
+    monkeypatch.setattr(sys, "stderr", BrokenStderr())
+    result = evening_run(_ctx(tmp_path, broker, _market()))
+    assert (result.status, result.exit_code) == ("submitted", 0)
+    assert not any("fill sync failed" in str(e.get("detail")) for e in _events(tmp_path))
+
+
+def test_evening_run_survives_a_closed_stderr_without_a_warning(tmp_path, monkeypatch):
+    import io
+    import sys
+
+    closed = io.StringIO()
+    closed.close()  # print() to it raises ValueError: I/O operation on closed file
+    broker = FakeBroker(cash_usd=100_000.0)
+    broker.last_fill_stats = FillStats(0, 0)
+    monkeypatch.setattr(sys, "stderr", closed)
+    result = evening_run(_ctx(tmp_path, broker, _market()))
+    assert (result.status, result.exit_code) == ("submitted", 0)
+    assert not any("fill sync failed" in str(e.get("detail")) for e in _events(tmp_path))
 
 
 def test_cli_sync_fills_needs_no_strategy_config(tmp_path, monkeypatch, capsys):

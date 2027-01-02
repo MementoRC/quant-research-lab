@@ -80,6 +80,66 @@ def test_fills_drops_other_accounts_and_flags_corrections():
     assert [(f.exec_id, f.is_correction) for f in got] == [("e1.01", True)]
 
 
+def test_fills_records_raw_and_dropped_account_counts():
+    gw = _gateway()
+    other = _event("x1", TradeType.BUY)
+    other.account = "DUR1234567"
+    gw.get_fills.return_value = [(other, None), (_event("e1", TradeType.BUY), None)]
+    with _connected(gw) as broker:
+        assert broker.last_fill_stats is None
+        got = broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+        stats = broker.last_fill_stats
+    assert len(got) == 1
+    assert (stats.raw, stats.dropped_account) == (2, 1)
+    assert stats.dropped_formats == ("DUR+7 digits",)
+
+
+def test_mask_account_never_reveals_more_than_a_short_prefix():
+    from qrl.broker_ib import _mask_account
+
+    assert _mask_account("ABCDEFGH") == "<letters:8>"
+    assert _mask_account("ABCDEFGH1234") == "<chars:12>"
+    assert _mask_account("DUR1234567") == "DUR+7 digits"
+    assert _mask_account("1234") == "<chars:4>"
+    assert "DEF" not in _mask_account("abcdef12")
+    assert _mask_account("AB-CD+12") == "<chars:8>"
+    assert _mask_account("ABC.1234") == "<chars:8>"
+    assert _mask_account("ABC\u00b2") == "<chars:4>"  # superscript two
+    assert _mask_account("AB12\u00b2") == "<chars:5>"
+
+
+def test_fills_drops_an_all_letter_account_without_echoing_it():
+    gw = _gateway()
+    other = _event("x1", TradeType.BUY)
+    other.account = "ZZZZZZZZ"
+    gw.get_fills.return_value = [(other, None)]
+    with _connected(gw) as broker:
+        broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+        stats = broker.last_fill_stats
+    assert stats.dropped_formats == ("<letters:8>",)
+
+
+def test_failed_fills_call_clears_stale_stats():
+    gw = _gateway()
+    gw.get_fills.return_value = []
+    with _connected(gw) as broker:
+        broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+        assert broker.last_fill_stats is not None
+        gw.get_fills.side_effect = RuntimeError("boom")
+        with pytest.raises(RuntimeError):
+            broker.fills(datetime(2026, 10, 30, tzinfo=UTC))
+        assert broker.last_fill_stats is None
+
+
+def test_fills_records_zero_counts_for_no_events():
+    gw = _gateway()
+    gw.get_fills.return_value = []
+    with _connected(gw) as broker:
+        assert broker.fills(datetime(2026, 10, 30, tzinfo=UTC)) == []
+        stats = broker.last_fill_stats
+    assert (stats.raw, stats.dropped_account) == (0, 0)
+
+
 def test_fills_times_out_instead_of_hanging(monkeypatch):
     import asyncio
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Quant research lab: IB paper morning fill sync
+
+[Service]
+Type=oneshot
+# Caps the whole run (flock wait included); a hung sync is killed, releasing the lock.
+TimeoutStartSec=20min
+# Assumes the repo is checked out at ~/PycharmProjects/quant-research-lab.
+WorkingDirectory=%h/PycharmProjects/quant-research-lab
+# Read-only toward IB: journals the open fill of the previous evening's MOO
+# orders; see docs/methodology/broker-rebalancer.md.
+# The flock serializes this with qrl-rebalance.service: both use one IB client id.
+ExecStart=/usr/bin/flock -w 600 %t/qrl-ib.lock %h/.pixi/bin/pixi run -e broker fill-sync
