@@ -227,19 +227,25 @@ recovery through the API cannot be relied on (retention depends on the
 gateway/TWS settings). The timer has no automatic retry: if the 09:00 sync
 fails (the unit shows failed), run `systemctl --user start qrl-fill-sync.service`
 the same day, while IB still returns that day's executions. The service goes
-through the shared lock. The bare `pixi run -e broker fill-sync` bypasses the
-lock, so use it only when no rebalance can be running.
+through the shared lock. Manual retries should always use
+`systemctl --user start qrl-fill-sync.service`, because the bare
+`pixi run -e broker fill-sync` bypasses the lock and can collide with any other
+broker command using the same IB client id.
 
 Both `qrl-fill-sync.service` and `qrl-rebalance.service` run under
 `flock -w 600 %t/qrl-ib.lock` so they never share the IB client id at once.
-Both set `TimeoutStartSec` (fill sync 20 min, rebalance 2 h). For the scheduled
+Both set `TimeoutStartSec` (fill sync 20 min, rebalance 2 h); both values include
+the up-to-10-minute lock wait. For the scheduled
 18:00 rebalance start, the lock is released before the 09:00 sync. After a late
 start, fill sync waits up to 10 minutes for the lock (`flock -w 600`) and
 otherwise fails that run; re-run it with the service once the rebalance is done.
 If the rebalance is killed by its 2 h timeout during order submission, some
-orders may already be live at IB without a journal entry. Check open orders and
-fills in IB (or TWS) before re-running the rebalance. Re-copy the installed
-`qrl-rebalance.service` if it changed.
+orders may already be live at IB without a journal entry. Before re-running the
+rebalance, every order the killed run attempted must have a known final status in
+IB (or TWS): filled, cancelled or rejected, with none pending. Reconcile fills
+against positions. Otherwise a retry can duplicate an unresolved submission.
+Re-copy the installed `qrl-rebalance.service` if it changed, then run
+`systemctl --user daemon-reload`.
 
 ## Refusals (no orders sent)
 
